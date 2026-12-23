@@ -69,7 +69,16 @@ import {
   buildVehicleRig,
 } from './models';
 import { MultiplayerClient } from './multiplayer';
-import { ChatMessage, RemotePlayerState } from './multiplayerProtocol';
+import {
+  ChatMessage,
+  MultiplayerTransport,
+  RemotePlayerState,
+  buildRoomInviteUrl,
+  generateRoomCode,
+  parseRoomFromSearch,
+  sanitizePlayerName,
+  sanitizeRoomCode,
+} from './multiplayerProtocol';
 import {
   InputControls,
   VEHICLE_CATALOG,
@@ -110,22 +119,8 @@ import {
 } from './worldLayout';
 import { BuiltWorld, buildSouthDelhiWorld } from './worldBuilder';
 
-const VEHICLE_GLB_URLS: Partial<Record<VehicleKind, string>> = {
-  tractor: '/models/vehicles/tractor.glb',
-  suv_thar: '/models/vehicles/suv-luxury.glb',
-  vip_gypsy: '/models/vehicles/suv.glb',
-  suv_scorpio: '/models/vehicles/suv-luxury.glb',
-  suv_fortuner: '/models/vehicles/suv-luxury.glb',
-  suv_endeavour: '/models/vehicles/suv-luxury.glb',
-  suv_gwagon: '/models/vehicles/suv-luxury.glb',
-  suv_bolero: '/models/vehicles/suv.glb',
-  sedan: '/models/vehicles/sedan.glb',
-  sports: '/models/vehicles/sedan-sports.glb',
-  police: '/models/vehicles/police.glb',
-  hatchback: '/models/vehicles/suv.glb',
-  delivery_truck: '/models/vehicles/truck.glb',
-  omni_van: '/models/vehicles/van.glb',
-};
+// Use our custom sculpted Delhi NCR procedural vehicles (no cartoon low-poly GLB overrides)
+const VEHICLE_GLB_URLS: Partial<Record<VehicleKind, string>> = {};
 
 const HUMAN_NPC_GLB_URLS = [
   '/models/humans/man_Casual.glb',
@@ -206,6 +201,8 @@ export class SouthDelhiEngine {
   private mpRoom = 'SOUTH-DELHI-1';
   private mpPlayerCount = 1;
   private mpLatencyMs: number | null = null;
+  private mpTransport: MultiplayerTransport = 'offline';
+  private mpReconnectDebounce: number | null = null;
   private lastMpSync = 0;
 
   private screenMode: GameScreenMode = 'title';
@@ -269,6 +266,13 @@ export class SouthDelhiEngine {
   private toastMessage: string | null = null;
   private toastTimer = 0;
 
+  // Showcase mode, cinematic camera & mission completion card
+  private cinematicCamera = false;
+  private showcaseMode = false;
+  private showcaseStep = 0;
+  private lastCompletedMission: HudSnapshot['lastCompletedMission'] = null;
+  private missionCompleteTimer = 0;
+
   // Camera state
   private cameraYaw = 0;
   private cameraPitch = 0.24;
@@ -318,7 +322,17 @@ export class SouthDelhiEngine {
     this.onToggleGarage = onToggleGarage;
     this.onToggleBlackMarket = onToggleBlackMarket;
     this.settings = loadSettings();
-    this.mpRoom = this.settings.roomCode;
+    if (typeof window !== 'undefined') {
+      const urlRoom = parseRoomFromSearch(window.location.search);
+      if (urlRoom) {
+        this.settings.roomCode = urlRoom;
+      }
+      const urlName = new URLSearchParams(window.location.search).get('name');
+      if (urlName && urlName.trim()) {
+        this.settings.playerName = sanitizePlayerName(urlName);
+      }
+    }
+    this.mpRoom = sanitizeRoomCode(this.settings.roomCode);
     this.sound = new SoundEngine(this.settings);
 
     // 1. Software WebGL probe
@@ -339,7 +353,7 @@ export class SouthDelhiEngine {
     });
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 0.96;
+    this.renderer.toneMappingExposure = 1.08;
     this.applyGraphicsSettings();
 
     const width = Math.max(1, container.clientWidth);
@@ -347,42 +361,97 @@ export class SouthDelhiEngine {
     this.renderer.setSize(width, height);
     container.appendChild(this.renderer.domElement);
 
-    // 3. Scene, Camera, Crisp Outdoor Sky PMREM IBL (blue zenith reflections)
+    // 3. Scene, Camera & High-Contrast Golden-Blue Delhi PMREM IBL for automotive clearcoat gleam
     this.scene = new THREE.Scene();
     this.camera = new THREE.PerspectiveCamera(60, width / height, 0.25, 1050);
     const envScene = new THREE.Scene();
     const envSky = new Sky();
     envSky.scale.setScalar(1000);
-    envSky.material.uniforms['turbidity'].value = 2.2;
-    envSky.material.uniforms['rayleigh'].value = 0.65;
-    envSky.material.uniforms['mieCoefficient'].value = 0.0028;
-    envSky.material.uniforms['mieDirectionalG'].value = 0.78;
-    envSky.material.uniforms['sunPosition'].value.set(-0.44, 0.56, -0.62).normalize();
+    envSky.material.uniforms['turbidity'].value = 2.6;
+    envSky.material.uniforms['rayleigh'].value = 0.85;
+    envSky.material.uniforms['mieCoefficient'].value = 0.004;
+    envSky.material.uniforms['mieDirectionalG'].value = 0.82;
+    envSky.material.uniforms['sunPosition'].value.set(-0.48, 0.42, -0.72).normalize();
     envScene.add(envSky);
+
     const envGround = new THREE.Mesh(
-      new THREE.CircleGeometry(600, 16),
-      new THREE.MeshBasicMaterial({ color: 0x3d352c }),
+      new THREE.CircleGeometry(600, 24),
+      new THREE.MeshBasicMaterial({ color: 0x20242c }),
     );
     envGround.rotation.x = -Math.PI / 2;
     envGround.position.y = -2;
     envScene.add(envGround);
+
+    // Crisp horizon sky-band & sunlit specular bounce strips so curved metal panels & glass pop!
+    const envExtras: THREE.Mesh[] = [];
+    const horizonRing = new THREE.Mesh(
+      new THREE.CylinderGeometry(320, 320, 36, 32, 1, true),
+      new THREE.MeshBasicMaterial({
+        color: 0xffedd5,
+        side: THREE.BackSide,
+        transparent: true,
+        opacity: 0.42,
+      }),
+    );
+    horizonRing.position.y = 14;
+    envScene.add(horizonRing);
+    envExtras.push(horizonRing);
+
+    const sunCard = new THREE.Mesh(
+      new THREE.PlaneGeometry(180, 70),
+      new THREE.MeshBasicMaterial({ color: 0xffffff, side: THREE.DoubleSide }),
+    );
+    sunCard.position.set(-190, 145, -240);
+    sunCard.lookAt(0, 0, 0);
+    envScene.add(sunCard);
+    envExtras.push(sunCard);
+
+    const coolCard = new THREE.Mesh(
+      new THREE.PlaneGeometry(240, 85),
+      new THREE.MeshBasicMaterial({ color: 0xdbeafe, side: THREE.DoubleSide }),
+    );
+    coolCard.position.set(220, 120, 160);
+    coolCard.lookAt(0, 0, 0);
+    envScene.add(coolCard);
+    envExtras.push(coolCard);
+
+    // Subtle dark-warm skyline blocks around the horizon for authentic urban clearcoat reflection contrast
+    const blockGeo = new THREE.BoxGeometry(1, 1, 1);
+    const blockMat = new THREE.MeshBasicMaterial({ color: 0x272a32 });
+    for (let i = 0; i < 12; i++) {
+      const ang = (i / 12) * Math.PI * 2;
+      const b = new THREE.Mesh(blockGeo, blockMat);
+      const bh = 28 + (i % 4) * 18;
+      b.scale.set(42, bh, 18);
+      b.position.set(Math.cos(ang) * 280, bh * 0.5 - 4, Math.sin(ang) * 280);
+      b.lookAt(0, bh * 0.5, 0);
+      envScene.add(b);
+      envExtras.push(b);
+    }
+
     const pmrem = new THREE.PMREMGenerator(this.renderer);
-    this.scene.environment = pmrem.fromScene(envScene, 0.04).texture;
+    this.scene.environment = pmrem.fromScene(envScene, 0.032).texture;
     envSky.geometry.dispose();
     envSky.material.dispose();
     envGround.geometry.dispose();
     (envGround.material as THREE.Material).dispose();
+    blockGeo.dispose();
+    blockMat.dispose();
+    for (const m of envExtras) {
+      if (m.geometry !== blockGeo) m.geometry.dispose();
+      if (m.material !== blockMat) (m.material as THREE.Material).dispose();
+    }
     pmrem.dispose();
 
-    // Subtle half-resolution GPU Specular Gleam ONLY at night/rain on high quality (zero daylight bandwidth waste!)
+    // Subtle half-resolution GPU Specular Gleam at dusk/night/rain
     if (!this.isSoftwareGl) {
       this.composer = new EffectComposer(this.renderer);
       this.composer.addPass(new RenderPass(this.scene, this.camera));
       this.bloomPass = new UnrealBloomPass(
         new THREE.Vector2(Math.max(1, Math.floor(width * 0.5)), Math.max(1, Math.floor(height * 0.5))),
-        0.16,
-        0.25,
-        0.92,
+        0.22,
+        0.28,
+        0.88,
       );
       this.composer.addPass(this.bloomPass);
       this.composer.addPass(new OutputPass());
@@ -433,11 +502,12 @@ export class SouthDelhiEngine {
 
     // 5. Real-time WebSocket Multiplayer Client
     this.mpClient = new MultiplayerClient({
-      onStatusChange: (connected, room, playerCount, latencyMs) => {
+      onStatusChange: (connected, room, playerCount, latencyMs, transport) => {
         this.mpConnected = connected;
         this.mpRoom = room;
         this.mpPlayerCount = playerCount;
         this.mpLatencyMs = latencyMs;
+        this.mpTransport = transport;
         this.pushHudSnapshot(true);
       },
       onPlayersSync: (players) => {
@@ -447,6 +517,18 @@ export class SouthDelhiEngine {
         }
         for (const p of players) {
           this.upsertRemotePeer(p);
+        }
+        // If joining right on top of a friend at spawn, step cleanly side-by-side
+        if (
+          !this.player.inVehicleId &&
+          players.some((p) => Math.hypot(p.x - this.player.x, p.z - this.player.z) < 1.8)
+        ) {
+          const offsetX = (players.length % 2 === 1 ? 1 : -1) * Math.min(3.4, 2.2 + (players.length - 1) * 0.6);
+          const candidateX = this.player.x + offsetX;
+          const resolved = resolveCircleAABB(candidateX, this.player.z, 0.55, STATIC_COLLIDERS);
+          if (!resolved.hit) {
+            this.player.x = candidateX;
+          }
         }
       },
       onPlayerJoined: (player) => {
@@ -468,9 +550,13 @@ export class SouthDelhiEngine {
         this.chatMessages = [...this.chatMessages.slice(-24), message];
         this.onChatUpdate?.(this.chatMessages);
       },
-      onRemoteHorn: (_id, x, z) => {
-        if (Math.hypot(x - this.player.x, z - this.player.z) < 75) {
+      onRemoteHorn: (id, x, z) => {
+        if (Math.hypot(x - this.player.x, z - this.player.z) < 95) {
           this.sound.playHorn();
+        }
+        const peer = this.remotePeers.get(id);
+        if (peer) {
+          this.showToast(`${peer.state.name} honked!`);
         }
       },
     });
@@ -503,6 +589,7 @@ export class SouthDelhiEngine {
       this.renderer.shadowMap.enabled = true;
       this.renderer.shadowMap.type = THREE.PCFShadowMap;
       this.renderer.shadowMap.autoUpdate = false;
+      this.resizeSunShadowMap(1024);
       this.renderer.shadowMap.needsUpdate = true;
     } else {
       // Cap DPR to 1.25 for silky high-FPS even on Retina/high-DPI laptops & phones
@@ -510,7 +597,19 @@ export class SouthDelhiEngine {
       this.renderer.shadowMap.enabled = true;
       this.renderer.shadowMap.type = THREE.PCFShadowMap;
       this.renderer.shadowMap.autoUpdate = false;
+      this.resizeSunShadowMap(2048);
       this.renderer.shadowMap.needsUpdate = true;
+    }
+  }
+
+  private resizeSunShadowMap(size: number): void {
+    if (!this.world?.sunLight) return;
+    const shadow = this.world.sunLight.shadow;
+    if (shadow.mapSize.x === size && shadow.mapSize.y === size) return;
+    shadow.mapSize.set(size, size);
+    if (shadow.map) {
+      shadow.map.dispose();
+      shadow.map = null;
     }
   }
 
@@ -594,8 +693,10 @@ export class SouthDelhiEngine {
       { id: 'v_haweli_tractor', kind: 'tractor', x: -88, z: 75, heading: Math.PI, color: '#1d4ed8' },
       { id: 'v_hk_auto', kind: 'auto_rickshaw', x: -4.2, z: -2, heading: Math.PI },
       { id: 'v_hk_erick', kind: 'e_rickshaw', x: 4.8, z: 1.5, heading: Math.PI * 0.85 },
-      // Royal Bullet 350 motorcycle right beside spawn for instant [F] ride!
+      // Royal Bullet 350 motorcycle + Sedan + Hatchback right along Hauz Khas lane so all 5 vehicle types are ready!
       { id: 'v_hk_bike', kind: 'motorcycle', x: 6.2, z: 12.8, heading: 0.25 },
+      { id: 'v_hk_sedan', kind: 'sedan', x: -5.2, z: 22.0, heading: 0.08, color: '#cbd5e1' },
+      { id: 'v_hk_hatch', kind: 'hatchback', x: 5.2, z: 22.5, heading: -0.08, color: '#2563eb' },
       { id: 'v_gk_scorpio', kind: 'suv_scorpio', x: 235, z: -135, heading: Math.PI / 2, color: '#f8fafc' },
       { id: 'v_gk_scooter', kind: 'scooter', x: 196, z: -135, heading: -0.3 },
       { id: 'v_saket_sports', kind: 'sports', x: 212, z: 195, heading: 0, color: '#f59e0b' },
@@ -1048,6 +1149,7 @@ export class SouthDelhiEngine {
       if (code === 'KeyC') {
         this.cameraZoomIndex = (this.cameraZoomIndex + 1) % this.zoomDistances.length;
       }
+      if (code === 'KeyV') this.toggleCinematicCamera();
       if (code === 'KeyT') this.cycleTimeOfDay();
       if (code === 'KeyU') this.toggleWeather();
       if (code === 'KeyR') {
@@ -1119,6 +1221,85 @@ export class SouthDelhiEngine {
 
   public cycleCameraZoom(): void {
     this.cameraZoomIndex = (this.cameraZoomIndex + 1) % this.zoomDistances.length;
+  }
+
+  public toggleCinematicCamera(): void {
+    this.cinematicCamera = !this.cinematicCamera;
+    this.showToast(this.cinematicCamera ? 'Cinematic Camera ON [V]' : 'Standard Camera [V]');
+    this.pushHudSnapshot(true);
+  }
+
+  public startShowcaseMode(): void {
+    this.startNewGame(true);
+    this.showcaseMode = true;
+    this.showcaseStep = 1; // Step 0 is Main Menu; entering starts at Step 1 (City Arrival)
+    this.cinematicCamera = true;
+    this.showToast('Showcase Mode active — full controls stay live! Press [V] for camera.');
+    this.pushHudSnapshot(true);
+  }
+
+  public stopShowcaseMode(): void {
+    this.showcaseMode = false;
+    this.cinematicCamera = false;
+    this.pushHudSnapshot(true);
+  }
+
+  public setShowcaseStep(step: number): void {
+    const clamped = Math.max(1, Math.min(8, step));
+    this.showcaseStep = clamped;
+    if (clamped === 1) {
+      // City Arrival — Golden-hour Hauz Khas overview with player & fleet
+      this.cinematicCamera = true;
+      this.timeOfDay = 16.4;
+      this.weather = 'clear';
+    } else if (clamped === 2) {
+      // Walking around the environment
+      this.cinematicCamera = false;
+    } else if (clamped === 3) {
+      // Buildings & Streets — elevated sweep
+      this.cinematicCamera = true;
+      this.timeOfDay = 17.6;
+    } else if (clamped === 4) {
+      // Enter a Vehicle — point player near Black Thar / Bullet / Gypsy
+      this.cinematicCamera = false;
+      if (!this.player.inVehicleId) {
+        this.showToast('Walk next to Thar, Gypsy, Bullet, Auto, Sedan or Hatch & press [F]!');
+      }
+    } else if (clamped === 5) {
+      // Drive through the city (auto-seat in Thar if not in a vehicle!)
+      if (!this.player.inVehicleId) {
+        const thar = this.vehicles.find((v) => v.state.id === 'v_hk_thar');
+        if (thar) {
+          this.player.inVehicleId = thar.state.id;
+          thar.state.isPlayerDriven = true;
+          this.player.x = thar.state.x;
+          this.player.z = thar.state.z;
+          this.player.heading = thar.state.heading;
+          this.showToast('Entered Kala Sher 4x4 Thar! Drive with WASD + Shift Nitro.');
+        }
+      }
+      this.cinematicCamera = false;
+    } else if (clamped === 6) {
+      // Living city: pedestrians, vendors & traffic (dusk city lights showcase!)
+      this.timeOfDay = 18.8;
+      this.cinematicCamera = true;
+    } else if (clamped === 7) {
+      // Complete Mission 1 (Social Cafe -> Fort Gate -> Lakefront)
+      this.timeOfDay = 15.8;
+      this.cinematicCamera = false;
+      this.showToast('Follow the golden beacon to complete Mission 1 (₹5,000 reward)!');
+    } else if (clamped === 8) {
+      // Final Gameplay HUD showcase
+      this.cinematicCamera = false;
+      this.timeOfDay = 16.0;
+    }
+    this.pushHudSnapshot(true);
+  }
+
+  public dismissMissionComplete(): void {
+    this.lastCompletedMission = null;
+    this.missionCompleteTimer = 0;
+    this.pushHudSnapshot(true);
   }
 
   private exitActiveInteriorSilently(): void {
@@ -1388,13 +1569,19 @@ export class SouthDelhiEngine {
     this.applyGraphicsSettings();
     this.applyAppearanceCustomization();
     if (
-      partial.roomCode !== undefined && partial.roomCode !== prevRoom ||
-      partial.playerName !== undefined && partial.playerName !== prevName ||
+      (partial.roomCode !== undefined && partial.roomCode !== prevRoom) ||
+      (partial.playerName !== undefined && partial.playerName !== prevName) ||
       partial.kurtaColor !== undefined ||
       partial.tharColor !== undefined ||
       partial.hasPagdi !== undefined
     ) {
-      this.connectMultiplayer();
+      if (this.mpReconnectDebounce !== null) {
+        window.clearTimeout(this.mpReconnectDebounce);
+      }
+      this.mpReconnectDebounce = window.setTimeout(() => {
+        this.mpReconnectDebounce = null;
+        this.connectMultiplayer();
+      }, 380);
     }
     this.pushHudSnapshot(true);
   }
@@ -1404,8 +1591,8 @@ export class SouthDelhiEngine {
       ? this.vehicles.find((v) => v.state.id === this.player.inVehicleId)?.state ?? null
       : null;
     this.mpClient.connect({
-      room: this.settings.roomCode || 'SOUTH-DELHI-1',
-      name: this.settings.playerName || 'Choudhary_HR26',
+      room: sanitizeRoomCode(this.settings.roomCode || 'SOUTH-DELHI-1'),
+      name: sanitizePlayerName(this.settings.playerName || 'Choudhary_HR26'),
       vehicleKind: activeVehicle?.spec.kind ?? 'suv_thar',
       vehicleColor: this.settings.tharColor,
       kurtaColor: this.settings.kurtaColor,
@@ -1415,6 +1602,61 @@ export class SouthDelhiEngine {
       z: this.player.z,
       heading: this.player.heading,
     });
+  }
+
+  public joinRoom(roomCode: string): string {
+    const code = sanitizeRoomCode(roomCode);
+    this.settings = { ...this.settings, roomCode: code };
+    saveSettings(this.settings);
+    if (this.mpReconnectDebounce !== null) {
+      window.clearTimeout(this.mpReconnectDebounce);
+      this.mpReconnectDebounce = null;
+    }
+    this.connectMultiplayer();
+    this.showToast(`Joining room ${code}...`);
+    this.pushHudSnapshot(true);
+    return code;
+  }
+
+  public createNewRoomCode(): string {
+    const code = generateRoomCode();
+    return this.joinRoom(code);
+  }
+
+  public getInviteUrl(): string {
+    const code = sanitizeRoomCode(this.mpRoom || this.settings.roomCode);
+    if (typeof window === 'undefined') return `?room=${code}`;
+    return buildRoomInviteUrl(code, window.location.href);
+  }
+
+  public teleportToPeer(peerId: string): void {
+    const peer = this.remotePeers.get(peerId);
+    if (!peer) return;
+    if (this.activeInteriorId) {
+      this.activeInteriorId = null;
+    }
+    const targetX = peer.curX + 3.2;
+    const targetZ = peer.curZ + 1.8;
+    const targetY = getGroundHeightAt(targetX, targetZ);
+    const activeVehicle = this.player.inVehicleId
+      ? this.vehicles.find((v) => v.state.id === this.player.inVehicleId)
+      : null;
+    if (activeVehicle) {
+      activeVehicle.state.x = targetX;
+      activeVehicle.state.z = targetZ;
+      activeVehicle.state.y = targetY;
+      activeVehicle.state.speed = 0;
+      activeVehicle.state.lateralVel = 0;
+    }
+    this.player.x = targetX;
+    this.player.z = targetZ;
+    this.player.y = targetY;
+    this.player.vy = 0;
+    this.player.grounded = true;
+    this.screenMode = 'playing';
+    document.body.dataset.state = 'playing';
+    this.showToast(`Joined ${peer.state.name}!`);
+    this.pushHudSnapshot(true);
   }
 
   public sendChatMessage(text: string): void {
@@ -1544,7 +1786,7 @@ export class SouthDelhiEngine {
       const distToLocal = Math.hypot(peer.curX - this.player.x, peer.curZ - this.player.z);
       if (s.inVehicle && peer.vehicleRig) {
         peer.playerRig.group.visible = false;
-        peer.vehicleRig.group.visible = distToLocal > 2.2;
+        peer.vehicleRig.group.visible = distToLocal > 0.9;
         peer.vehicleRig.group.position.set(peer.curX, peer.curY, peer.curZ);
         peer.vehicleRig.group.rotation.y = peer.curHeading;
         peer.wheelSpin += s.speed * 2.2 * dt;
@@ -1558,10 +1800,10 @@ export class SouthDelhiEngine {
         peer.vehicleRig.taillights.emissiveIntensity = s.isBraking ? 2.4 : 0.65;
       } else {
         if (peer.vehicleRig) peer.vehicleRig.group.visible = false;
-        // Avoid double-avatar overlap or floating nameplates if another tab sits idle near spawn
-        peer.playerRig.group.visible = distToLocal > 2.8;
+        // Show nearby friends clearly while avoiding exact z-fighting at 0m spawn overlap
+        peer.playerRig.group.visible = distToLocal > 0.55 || Math.abs(s.speed) > 0.15;
         if (peer.playerRig.nameSprite) {
-          peer.playerRig.nameSprite.visible = distToLocal > 4.5 && distToLocal < 55;
+          peer.playerRig.nameSprite.visible = distToLocal > 1.0 && distToLocal < 85;
         }
         peer.playerRig.group.position.set(peer.curX, peer.curY, peer.curZ);
         peer.playerRig.group.rotation.y = peer.curHeading;
@@ -2595,7 +2837,7 @@ export class SouthDelhiEngine {
 
     if (this.bloomPass) {
       this.bloomPass.enabled = isNightOrRain;
-      this.bloomPass.strength = isNightOrRain ? 0.2 : 0.0;
+      this.bloomPass.strength = isNightOrRain ? 0.24 : 0.0;
     }
 
     if (!this.activeInteriorId) {
@@ -2699,6 +2941,13 @@ export class SouthDelhiEngine {
         missionRes.completedMissionId != null
           ? (t.missionTitles[missionRes.completedMissionId] ?? missionRes.completedMissionTitle ?? '')
           : (missionRes.completedMissionTitle ?? '');
+      this.lastCompletedMission = {
+        id: missionRes.completedMissionId ?? 0,
+        title: prevTitle,
+        rewardMoney: missionRes.rewardMoney,
+        nextTitle: nextM ? (t.missionTitles[nextM.id] ?? nextM.title) : null,
+      };
+      this.missionCompleteTimer = 6.5;
       if (nextM) {
         const nextTitle = t.missionTitles[nextM.id] ?? nextM.title;
         this.showToast(t.missionCompleteToast(prevTitle, missionRes.rewardMoney, nextTitle));
@@ -2716,6 +2965,13 @@ export class SouthDelhiEngine {
       this.gameOverReason = 'mission_failed';
       this.gameOverDetails = this.missionState.failReason ?? t.missionFailedTitle;
       this.setScreenMode('gameover');
+    }
+
+    if (this.missionCompleteTimer > 0) {
+      this.missionCompleteTimer -= dt;
+      if (this.missionCompleteTimer <= 0) {
+        this.lastCompletedMission = null;
+      }
     }
 
     // GPS Path calculation every 0.5s
@@ -2996,12 +3252,21 @@ export class SouthDelhiEngine {
 
   private updateFollowCamera(dt: number, speedKmh: number, inVehicle: boolean): void {
     const interiorDef = getInteriorById(this.activeInteriorId);
+    // Optional Cinematic Camera Mode [V]: sweeping golden-hour hero tracking while controls stay 100% live!
+    const useCine = this.cinematicCamera && !interiorDef;
     const baseDist = interiorDef
       ? 5.6
-      : this.zoomDistances[this.cameraZoomIndex] + (inVehicle ? 1.5 : 0);
+      : useCine
+        ? (inVehicle ? 11.2 : 9.4) + Math.sin(this.elapsed * 0.45) * 1.4
+        : this.zoomDistances[this.cameraZoomIndex] + (inVehicle ? 1.5 : 0);
     const pitch = interiorDef
       ? Math.max(-0.08, Math.min(this.cameraPitch, 0.14))
-      : this.cameraPitch;
+      : useCine
+        ? 0.21 + Math.sin(this.elapsed * 0.28) * 0.08
+        : this.cameraPitch;
+    const activeYaw = useCine
+      ? this.cameraYaw + Math.sin(this.elapsed * 0.24) * 0.95 + (this.showcaseMode ? this.elapsed * 0.18 : 0)
+      : this.cameraYaw;
     const groundY = interiorDef ? 0 : getGroundHeightAt(this.player.x, this.player.z);
     const targetY =
       groundY + this.player.y + (interiorDef ? 1.8 : inVehicle || this.isRidingHorse ? 1.8 : 1.5);
@@ -3012,9 +3277,9 @@ export class SouthDelhiEngine {
     const vertDist = Math.sin(pitch) * baseDist;
 
     _camDesiredPos.set(
-      this.player.x + Math.sin(this.cameraYaw) * horizDist,
+      this.player.x + Math.sin(activeYaw) * horizDist,
       targetY + vertDist,
-      this.player.z + Math.cos(this.cameraYaw) * horizDist,
+      this.player.z + Math.cos(activeYaw) * horizDist,
     );
 
     if (interiorDef) {
@@ -3282,6 +3547,16 @@ export class SouthDelhiEngine {
       mpRoom: this.mpRoom,
       mpPlayerCount: this.mpPlayerCount,
       mpLatencyMs: this.mpLatencyMs,
+      mpTransport: this.mpTransport,
+      remotePeers: Array.from(this.remotePeers.values()).map((peer) => ({
+        id: peer.state.id,
+        name: peer.state.name,
+        x: peer.curX,
+        z: peer.curZ,
+        heading: peer.curHeading,
+        inVehicle: peer.state.inVehicle,
+        districtId: peer.state.districtId,
+      })),
       activeWeapon: this.activeWeapon,
       unlockedWeapons: this.unlockedWeapons,
       ammoInMag: this.ammoByWeapon[this.activeWeapon],
@@ -3312,6 +3587,10 @@ export class SouthDelhiEngine {
       radioStation: this.radioStation,
       hitMarkerActive: this.hitMarkerTimer > 0,
       floatingPopups: this.floatingPopups.map((p) => ({ id: p.id, text: p.text, color: p.color })),
+      cinematicCamera: this.cinematicCamera,
+      showcaseMode: this.showcaseMode,
+      showcaseStep: this.showcaseStep,
+      lastCompletedMission: this.lastCompletedMission,
     });
   }
 
@@ -3777,6 +4056,10 @@ export class SouthDelhiEngine {
     dom.removeEventListener('webglcontextlost', this.handleContextLost);
     delete (window as unknown as Record<string, unknown>).__sdDebug;
 
+    if (this.mpReconnectDebounce !== null) {
+      window.clearTimeout(this.mpReconnectDebounce);
+      this.mpReconnectDebounce = null;
+    }
     this.mpClient.dispose();
     this.composer?.dispose();
     this.sound.dispose();

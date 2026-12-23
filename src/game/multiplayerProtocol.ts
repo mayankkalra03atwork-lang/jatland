@@ -114,12 +114,58 @@ export type ServerToClientMessage =
       t: number;
     };
 
+export type MultiplayerTransport = 'ws' | 'relay' | 'offline';
+
+export const COORD_LIMIT = 820;
+
+export function isKnownStaticHost(hostname: string): boolean {
+  return /\.(netlify\.app|netlify\.live|vercel\.app|pages\.dev|github\.io|surge\.sh|web\.app|firebaseapp\.com)$/i.test(
+    hostname || '',
+  );
+}
+
+export function getRelayTopicPrefix(roomCode: string): string {
+  return `southdelhi-ncr-mp-v2/${sanitizeRoomCode(roomCode)}`;
+}
+
 export function sanitizeRoomCode(raw: string): string {
   const cleaned = String(raw || 'SOUTH-DELHI-1')
     .toUpperCase()
     .replace(/[^A-Z0-9_-]/g, '')
     .slice(0, 20);
   return cleaned || 'SOUTH-DELHI-1';
+}
+
+export function generateRoomCode(): string {
+  const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+  let suffix = '';
+  for (let i = 0; i < 4; i++) {
+    suffix += chars[Math.floor(Math.random() * chars.length)];
+  }
+  return `DL-${suffix}`;
+}
+
+export function parseRoomFromSearch(search: string): string | null {
+  try {
+    const params = new URLSearchParams(search);
+    const raw = params.get('room');
+    if (!raw || !raw.trim()) return null;
+    return sanitizeRoomCode(raw);
+  } catch {
+    return null;
+  }
+}
+
+export function buildRoomInviteUrl(roomCode: string, currentHref: string): string {
+  const safeRoom = sanitizeRoomCode(roomCode);
+  try {
+    const url = new URL(currentHref);
+    url.searchParams.set('room', safeRoom);
+    url.searchParams.delete('autostart');
+    return url.toString();
+  } catch {
+    return `?room=${encodeURIComponent(safeRoom)}`;
+  }
 }
 
 export function sanitizePlayerName(raw: string): string {

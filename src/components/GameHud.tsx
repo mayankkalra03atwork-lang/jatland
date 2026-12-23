@@ -1,20 +1,27 @@
 import { useState } from 'react';
 import {
+  Check,
+  ChevronLeft,
+  ChevronRight,
   CloudRain,
   Crosshair,
+  Film,
   HelpCircle,
   Map as MapIcon,
   MessageSquare,
   Pause,
   Radio,
   Send,
+  Share2,
   Smartphone,
   Sun,
+  Trophy,
   Users,
   Volume2,
   VolumeX,
   Wifi,
   Wrench,
+  X,
 } from 'lucide-react';
 import { RADIO_STATIONS, WEAPONS, WEAPON_ORDER, WeaponId } from '../game/actionSystems';
 import { LANGUAGE_OPTIONS, UI_STRINGS } from '../game/i18n';
@@ -36,6 +43,10 @@ interface GameHudProps {
   onSelectWeapon: (w: WeaponId) => void;
   onAttack: () => void;
   onSendChat: (text: string) => void;
+  onGetInviteUrl: () => string;
+  onTeleportToPeer: (peerId: string) => void;
+  onJoinRoom: (roomCode: string) => void;
+  onCreateNewRoom: () => void;
   onPause: () => void;
   onResume: () => void;
   onSaveGame: () => void;
@@ -58,7 +69,23 @@ interface GameHudProps {
   onTouchVehicleToggle: () => void;
   onTouchReload: () => void;
   onCycleCamera: () => void;
+  onToggleCinematic: () => void;
+  onShowcaseStep: (step: number) => void;
+  onExitShowcase: () => void;
+  onDismissMissionComplete: () => void;
 }
+
+const SHOWCASE_STEPS: Array<{ title: string; tip: string }> = [
+  { title: '1. Main Menu', tip: 'Live South Delhi flyover behind the title menu.' },
+  { title: '2. City Arrival', tip: 'Hauz Khas Village golden-hour overview.' },
+  { title: '3. Walk & Explore', tip: 'Use WASD, Shift to Run, Space to Jump.' },
+  { title: '4. Streets & Buildings', tip: 'Cafes, markets, street lights & reflections.' },
+  { title: '5. Enter a Vehicle', tip: 'Press [F] near Thar, Gypsy, Bullet, Auto, Sedan or Hatch.' },
+  { title: '6. Drive South Delhi', tip: 'Drive with WASD, Shift Nitro, Space Drift.' },
+  { title: '7. Living City & Dusk', tip: 'Pedestrians, vendors, live traffic & night lights.' },
+  { title: '8. Complete Mission 1', tip: 'Follow the golden beacon to earn ₹5,000!' },
+  { title: '9. Full Gameplay HUD', tip: 'Map [M], Garage [G], Armory [B], Esc Pause.' },
+];
 
 function formatGameClock(hours: number): string {
   const h = Math.floor(hours) % 24;
@@ -79,6 +106,10 @@ export function GameHud({
   onSelectWeapon,
   onAttack,
   onSendChat,
+  onGetInviteUrl,
+  onTeleportToPeer,
+  onJoinRoom,
+  onCreateNewRoom,
   onPause,
   onResume,
   onSaveGame,
@@ -101,10 +132,17 @@ export function GameHud({
   onTouchVehicleToggle,
   onTouchReload,
   onCycleCamera,
+  onToggleCinematic,
+  onShowcaseStep,
+  onExitShowcase,
+  onDismissMissionComplete,
 }: GameHudProps) {
   const [showControls, setShowControls] = useState(false);
   const [showChat, setShowChat] = useState(false);
   const [chatDraft, setChatDraft] = useState('');
+  const [roomDraft, setRoomDraft] = useState('');
+  const [copiedInvite, setCopiedInvite] = useState(false);
+  const [showInviteUrl, setShowInviteUrl] = useState(false);
   const t = UI_STRINGS[settings.language];
 
   const handleSubmitChat = (e: React.FormEvent) => {
@@ -115,8 +153,65 @@ export function GameHud({
     setChatDraft('');
   };
 
+  const handleJoinRoomSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    const trimmed = roomDraft.trim();
+    if (!trimmed) return;
+    onJoinRoom(trimmed);
+    setRoomDraft('');
+  };
+
+  const handleShareInvite = async () => {
+    const url = onGetInviteUrl();
+    if (navigator.share) {
+      try {
+        await navigator.share({
+          title: 'South Delhi: The Capital',
+          text: `Join my Delhi NCR room (${hud.mpRoom})!`,
+          url,
+        });
+        return;
+      } catch {
+        // Fall through to clipboard copy
+      }
+    }
+    let ok = false;
+    try {
+      await navigator.clipboard.writeText(url);
+      ok = true;
+    } catch {
+      try {
+        const ta = document.createElement('textarea');
+        ta.value = url;
+        ta.setAttribute('readonly', 'true');
+        ta.style.position = 'fixed';
+        ta.style.opacity = '0';
+        document.body.appendChild(ta);
+        ta.select();
+        ok = document.execCommand('copy');
+        document.body.removeChild(ta);
+      } catch {
+        ok = false;
+      }
+    }
+    if (ok) {
+      setCopiedInvite(true);
+      window.setTimeout(() => setCopiedInvite(false), 1800);
+    } else {
+      setShowInviteUrl(true);
+    }
+  };
+
   return (
     <>
+      {/* Subtle cinema letterbox bars when Cinematic Camera [V] is active */}
+      {hud.screen === 'playing' && hud.cinematicCamera && (
+        <>
+          <div className="fixed top-0 left-0 right-0 h-7 sm:h-9 bg-black/85 pointer-events-none z-10" />
+          <div className="fixed bottom-0 left-0 right-0 h-7 sm:h-9 bg-black/85 pointer-events-none z-10" />
+        </>
+      )}
+
       {/* Active Playing HUD (Pointer-events-none root, >85% unobstructed center) */}
       {hud.screen === 'playing' && (
         <div className="fixed inset-0 z-20 pointer-events-none flex flex-col justify-between safe-hud-pad md:p-5">
@@ -129,6 +224,7 @@ export function GameHud({
                 playerHeading={hud.playerHeading}
                 gpsTarget={hud.gpsTarget}
                 gpsPath={hud.gpsPath}
+                remotePeers={hud.remotePeers}
                 compact={showTouchControls}
               />
               <div className="px-2 py-0.5 sm:px-3 sm:py-1 rounded-lg bg-stone-950/88 border border-white/12 text-[10px] sm:text-xs flex items-center gap-1.5 text-stone-200 max-w-[190px] sm:max-w-none truncate">
@@ -146,29 +242,58 @@ export function GameHud({
                 </span>
               </div>
 
-              {/* Live Multiplayer Room Status (hidden in compact touch mode to protect joystick clearance) */}
-              {!showTouchControls && (
-                <div
-                  data-testid="mp-status-badge"
-                  className="hidden sm:flex px-3 py-1 rounded-lg bg-stone-950/88 border border-white/12 text-[11px] font-hud items-center gap-2 text-stone-200"
+              {/* Live Multiplayer Room Status (visible on desktop AND compact touch mode) */}
+              <button
+                type="button"
+                tabIndex={-1}
+                data-testid="mp-status-badge"
+                onClick={(e) => {
+                  e.currentTarget.blur();
+                  setShowChat((v) => !v);
+                }}
+                className={`flex rounded-lg bg-stone-950/88 hover:bg-stone-900 border border-white/12 font-hud items-center text-stone-200 pointer-events-auto cursor-pointer w-fit ${
+                  showTouchControls
+                    ? 'px-2 py-0.5 text-[10px] gap-1.5'
+                    : 'px-3 py-1 text-[11px] gap-2'
+                }`}
+              >
+                <Wifi
+                  className={`w-3 h-3 shrink-0 ${
+                    hud.mpConnected
+                      ? hud.mpTransport === 'relay'
+                        ? 'text-sky-400'
+                        : 'text-emerald-400'
+                      : 'text-stone-500'
+                  }`}
+                />
+                <span
+                  className={
+                    hud.mpConnected
+                      ? hud.mpTransport === 'relay'
+                        ? 'text-sky-300 font-bold'
+                        : 'text-emerald-300 font-bold'
+                      : 'text-stone-400'
+                  }
                 >
-                  <Wifi className={`w-3.5 h-3.5 ${hud.mpConnected ? 'text-emerald-400' : 'text-stone-500'}`} />
-                  <span className={hud.mpConnected ? 'text-emerald-300 font-bold' : 'text-stone-400'}>
-                    {hud.mpRoom}
+                  {hud.mpRoom}
+                </span>
+                {hud.mpConnected && (
+                  <span className="text-[8px] sm:text-[9px] px-1 rounded bg-white/10 text-stone-300 uppercase">
+                    {hud.mpTransport === 'relay' ? 'CLOUD' : 'WS'}
                   </span>
-                  <span aria-hidden="true" className="text-stone-600">·</span>
-                  <span className="flex items-center gap-1 text-amber-300 font-bold">
-                    <Users className="w-3 h-3" />
-                    {hud.mpPlayerCount}
-                  </span>
-                  {hud.mpLatencyMs !== null && (
-                    <>
-                      <span aria-hidden="true" className="text-stone-600">·</span>
-                      <span className="text-stone-400">{hud.mpLatencyMs}ms</span>
-                    </>
-                  )}
-                </div>
-              )}
+                )}
+                <span aria-hidden="true" className="text-stone-600">·</span>
+                <span className="flex items-center gap-0.5 text-amber-300 font-bold">
+                  <Users className="w-3 h-3" />
+                  {hud.mpPlayerCount}
+                </span>
+                {!showTouchControls && hud.mpLatencyMs !== null && (
+                  <>
+                    <span aria-hidden="true" className="text-stone-600">·</span>
+                    <span className="text-stone-400">{hud.mpLatencyMs}ms</span>
+                  </>
+                )}
+              </button>
 
               {/* Compact Mission Objective when Touch Controls occupy bottom corners */}
               {showTouchControls && (
@@ -259,15 +384,24 @@ export function GameHud({
                     e.currentTarget.blur();
                     setShowChat((v) => !v);
                   }}
-                  aria-label="Toggle Lobby Chat"
+                  aria-label="Toggle Multiplayer Friends and Chat"
                   data-testid="toggle-chat-btn"
-                  className={`p-1.5 rounded-lg transition-colors cursor-pointer shrink-0 ${
+                  className={`relative p-1.5 rounded-lg transition-colors cursor-pointer shrink-0 flex items-center gap-1 ${
                     showChat
                       ? 'bg-amber-500 text-stone-950'
                       : 'hover:bg-white/10 text-stone-200'
                   }`}
                 >
                   <MessageSquare className="w-4 h-4" />
+                  {hud.mpPlayerCount > 1 && (
+                    <span
+                      className={`font-hud text-[10px] font-bold leading-none ${
+                        showChat ? 'text-stone-950' : 'text-cyan-300'
+                      }`}
+                    >
+                      {hud.mpPlayerCount}
+                    </span>
+                  )}
                 </button>
                 <div className="w-px h-4 bg-white/10 mx-0.5 shrink-0" />
                 <button
@@ -364,6 +498,23 @@ export function GameHud({
                   tabIndex={-1}
                   onClick={(e) => {
                     e.currentTarget.blur();
+                    onToggleCinematic();
+                  }}
+                  aria-label="Toggle Cinematic Camera"
+                  data-testid="toggle-cine-btn"
+                  className={`p-1.5 rounded-lg transition-colors cursor-pointer shrink-0 ${
+                    hud.cinematicCamera
+                      ? 'bg-sky-500 text-stone-950'
+                      : 'hover:bg-white/10 text-stone-200'
+                  }`}
+                >
+                  <Film className="w-4 h-4" />
+                </button>
+                <button
+                  type="button"
+                  tabIndex={-1}
+                  onClick={(e) => {
+                    e.currentTarget.blur();
                     onPause();
                   }}
                   aria-label={t.pausedTitle}
@@ -422,22 +573,99 @@ export function GameHud({
           </div>
 
           {/* Center-Top Toast on Desktop | Bottom-Center Clear Lane on Touch Mode */}
-          {hud.toastMessage && (
+          {hud.toastMessage && !(showTouchControls && showChat) && (
             <div
               className={
                 showTouchControls
                   ? 'fixed bottom-4 left-1/2 -translate-x-1/2 px-3 py-1.5 rounded-lg bg-stone-950/92 border border-amber-500/40 text-[11px] font-medium text-amber-100 shadow-lg max-w-[44vw] sm:max-w-sm text-center z-20 hidden sm:block'
-                  : 'fixed top-5 left-1/2 -translate-x-1/2 px-5 py-2.5 rounded-xl bg-stone-950/92 border border-amber-500/40 text-sm font-medium text-amber-100 shadow-lg max-w-lg text-center z-20'
+                  : `fixed ${hud.showcaseMode ? 'bottom-5' : 'top-5'} left-1/2 -translate-x-1/2 px-4 py-2 rounded-xl bg-stone-950/92 border border-amber-500/40 text-xs sm:text-sm font-medium text-amber-100 shadow-lg max-w-md text-center z-20`
               }
             >
               {hud.toastMessage}
             </div>
           )}
-          {hud.toastMessage && showTouchControls && (
+          {hud.toastMessage && showTouchControls && !showChat && (
             <div className="sm:hidden fixed top-[178px] left-1/2 -translate-x-1/2 px-3 py-1 rounded-lg bg-stone-950/90 border border-amber-500/40 text-[11px] font-medium text-amber-100 shadow-lg max-w-[88vw] text-center z-20">
               {hud.toastMessage}
             </div>
           )}
+
+          {/* Celebratory Mission Completed Card */}
+          {hud.lastCompletedMission && (
+            <div
+              data-testid="mission-complete-card"
+              className="fixed top-20 left-1/2 -translate-x-1/2 z-30 pointer-events-auto w-[min(340px,90vw)] rounded-2xl bg-stone-950/95 border border-emerald-400/50 p-4 text-center shadow-2xl space-y-2"
+            >
+              <div className="flex items-center justify-center gap-1.5 text-emerald-400 text-xs font-hud font-bold uppercase tracking-widest">
+                <Trophy className="w-4 h-4" />
+                <span>Mission Completed!</span>
+              </div>
+              <div className="font-display text-lg font-extrabold text-white">
+                {hud.lastCompletedMission.title}
+              </div>
+              <div className="font-hud text-xl font-bold text-amber-400">
+                +₹{hud.lastCompletedMission.rewardMoney.toLocaleString()}
+              </div>
+              {hud.lastCompletedMission.nextTitle && (
+                <div className="text-[11px] text-stone-300">
+                  Next: {hud.lastCompletedMission.nextTitle}
+                </div>
+              )}
+              <button
+                type="button"
+                onClick={onDismissMissionComplete}
+                className="px-4 py-1.5 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-stone-950 font-bold text-xs cursor-pointer"
+              >
+                Continue
+              </button>
+            </div>
+          )}
+
+          {/* Interactive 9-Step Gameplay Showcase Guide Strip */}
+          {hud.showcaseMode && (() => {
+            const idx = Math.max(0, Math.min(SHOWCASE_STEPS.length - 1, hud.showcaseStep ?? 1));
+            const cur = SHOWCASE_STEPS[idx];
+            return (
+              <div
+                data-testid="showcase-guide-bar"
+                className="fixed top-3 left-1/2 -translate-x-1/2 z-30 pointer-events-auto flex items-center gap-2 sm:gap-3 px-3 py-1.5 rounded-xl bg-stone-950/94 border border-sky-400/45 shadow-xl max-w-[92vw]"
+              >
+                <button
+                  type="button"
+                  disabled={idx <= 1}
+                  onClick={() => onShowcaseStep(idx - 1)}
+                  aria-label="Previous Showcase Step"
+                  className="p-1 rounded bg-stone-900 hover:bg-stone-800 disabled:opacity-40 text-stone-200 cursor-pointer"
+                >
+                  <ChevronLeft className="w-3.5 h-3.5" />
+                </button>
+                <div className="min-w-0 text-center">
+                  <div className="font-hud text-[11px] font-bold text-sky-300 truncate">
+                    SHOWCASE · {cur.title}
+                  </div>
+                  <div className="text-[10px] text-stone-300 hidden sm:block truncate max-w-[260px]">
+                    {cur.tip}
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  disabled={idx >= 8}
+                  onClick={() => onShowcaseStep(idx + 1)}
+                  aria-label="Next Showcase Step"
+                  className="p-1 rounded bg-stone-900 hover:bg-stone-800 disabled:opacity-40 text-stone-200 cursor-pointer"
+                >
+                  <ChevronRight className="w-3.5 h-3.5" />
+                </button>
+                <button
+                  type="button"
+                  onClick={onExitShowcase}
+                  className="px-2 py-0.5 rounded bg-stone-800 hover:bg-stone-700 text-[10px] font-semibold text-stone-200 cursor-pointer"
+                >
+                  Exit
+                </button>
+              </div>
+            );
+          })()}
 
           {(hud.activeShowdownName || hud.heistPhase === 'cracking' || hud.heistPhase === 'escape') && (
             <div className="fixed top-[72px] left-1/2 -translate-x-1/2 px-4 py-1.5 rounded-lg bg-red-950/92 border border-red-400/50 text-xs font-hud font-bold uppercase tracking-wider text-red-100 shadow-lg">
@@ -491,8 +719,137 @@ export function GameHud({
               {showChat && (
                 <div
                   data-testid="mp-chat-drawer"
-                  className="w-80 rounded-xl bg-stone-950/92 border border-white/15 p-3 space-y-2 pointer-events-auto"
+                  className={
+                    showTouchControls
+                      ? 'fixed bottom-2 left-2 z-30 w-[min(320px,90vw)] max-h-[calc(100dvh-150px)] overflow-y-auto rounded-xl bg-stone-950/95 border border-white/15 p-2.5 space-y-1.5 pointer-events-auto shadow-2xl'
+                      : 'w-[min(320px,88vw)] max-h-[calc(100dvh-180px)] overflow-y-auto rounded-xl bg-stone-950/94 border border-white/15 p-3 space-y-2 pointer-events-auto shadow-2xl'
+                  }
                 >
+                  {/* Room Header + Invite Share */}
+                  <div className="flex items-center justify-between gap-2 pb-1.5 border-b border-white/10">
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-1.5 text-[11px] font-hud font-bold text-amber-300 truncate">
+                        <Wifi
+                          className={`w-3 h-3 shrink-0 ${
+                            hud.mpConnected
+                              ? hud.mpTransport === 'relay'
+                                ? 'text-sky-400'
+                                : 'text-emerald-400'
+                              : 'text-stone-500'
+                          }`}
+                        />
+                        <span className="truncate">{hud.mpRoom}</span>
+                        <span className="text-[9px] px-1 rounded bg-white/10 text-stone-300 uppercase shrink-0">
+                          {hud.mpConnected ? (hud.mpTransport === 'relay' ? 'CLOUD' : 'WS') : 'OFF'}
+                        </span>
+                      </div>
+                      <div className="text-[10px] text-stone-400">
+                        {hud.mpPlayerCount} {hud.mpPlayerCount === 1 ? 'player online' : 'players online'}
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-1 shrink-0">
+                      <button
+                        type="button"
+                        tabIndex={-1}
+                        data-testid="hud-share-invite-btn"
+                        onClick={(e) => {
+                          e.currentTarget.blur();
+                          void handleShareInvite();
+                        }}
+                        className="px-2 py-1 rounded-lg bg-sky-500/20 hover:bg-sky-500/30 border border-sky-400/40 text-[10px] font-bold text-sky-200 flex items-center gap-1 cursor-pointer"
+                      >
+                        {copiedInvite ? <Check className="w-3 h-3 text-emerald-400" /> : <Share2 className="w-3 h-3" />}
+                        <span>{copiedInvite ? 'Copied' : 'Invite'}</span>
+                      </button>
+                      <button
+                        type="button"
+                        tabIndex={-1}
+                        aria-label="Close multiplayer drawer"
+                        onClick={() => setShowChat(false)}
+                        className="p-1 rounded-lg bg-stone-800 hover:bg-stone-700 text-stone-300 cursor-pointer"
+                      >
+                        <X className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* Selectable Invite URL fallback if clipboard/share blocked */}
+                  {showInviteUrl && (
+                    <input
+                      type="text"
+                      readOnly
+                      value={onGetInviteUrl()}
+                      onFocus={(e) => e.currentTarget.select()}
+                      className="w-full px-2 py-1 rounded bg-stone-900 border border-sky-400/40 text-[10px] font-mono text-sky-200"
+                    />
+                  )}
+
+                  {/* Quick In-Game Room Switcher */}
+                  <form onSubmit={handleJoinRoomSubmit} className="flex gap-1 pb-1.5 border-b border-white/10">
+                    <input
+                      type="text"
+                      maxLength={20}
+                      value={roomDraft}
+                      onChange={(e) => setRoomDraft(e.target.value.toUpperCase())}
+                      placeholder="Room code..."
+                      data-testid="hud-room-input"
+                      className="flex-1 min-w-0 px-2 py-1 rounded bg-stone-900 border border-white/12 text-[10px] font-hud text-amber-300 placeholder:text-stone-500 focus:outline-none focus:border-amber-400"
+                    />
+                    <button
+                      type="submit"
+                      data-testid="hud-room-join-btn"
+                      className="px-2 py-1 rounded bg-emerald-500/25 hover:bg-emerald-500/40 border border-emerald-400/35 text-[10px] font-bold text-emerald-200 cursor-pointer"
+                    >
+                      Join
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onCreateNewRoom();
+                        setRoomDraft('');
+                      }}
+                      className="px-2 py-1 rounded bg-stone-800 hover:bg-stone-700 border border-white/12 text-[10px] font-semibold text-stone-200 cursor-pointer"
+                    >
+                      New
+                    </button>
+                  </form>
+
+                  {/* Online Friends List with Teleport */}
+                  {hud.remotePeers.length > 0 && (
+                    <div className="max-h-24 overflow-y-auto space-y-1 pr-0.5 border-b border-white/10 pb-1.5">
+                      {hud.remotePeers.map((peer) => {
+                        const distM = Math.round(
+                          Math.hypot(peer.x - hud.playerPos.x, peer.z - hud.playerPos.z),
+                        );
+                        return (
+                          <div
+                            key={peer.id}
+                            className="flex items-center justify-between gap-2 px-2 py-1 rounded-lg bg-cyan-950/35 border border-cyan-500/25 text-[11px]"
+                          >
+                            <div className="min-w-0 truncate">
+                              <span className="font-semibold text-cyan-200">{peer.name}</span>
+                              <span className="text-stone-400 font-hud text-[10px] ml-1.5">
+                                {distM}m{peer.inVehicle ? ' · Car' : ''}
+                              </span>
+                            </div>
+                            <button
+                              type="button"
+                              tabIndex={-1}
+                              data-testid={`tp-peer-${peer.id}`}
+                              onClick={() => {
+                                onTeleportToPeer(peer.id);
+                                setShowChat(false);
+                              }}
+                              className="px-2 py-0.5 rounded bg-cyan-500 hover:bg-cyan-400 text-stone-950 font-bold text-[10px] cursor-pointer shrink-0"
+                            >
+                              Go
+                            </button>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+
                   <div className="max-h-28 overflow-y-auto space-y-1 text-xs pr-1">
                     {chatMessages.length === 0 ? (
                       <div className="text-stone-500 italic">{t.chatPlaceholder}</div>
@@ -758,6 +1115,7 @@ export function GameHud({
                     ['K', 'Switch Wheat / Corn'],
                     ['H', 'Horn'],
                     ['M / G', `${t.mapBtn} / ${t.garageBtn}`],
+                    ['C / V', 'Camera Zoom / Cinematic Mode'],
                     ['T / U', `${t.cycleTime} / ${t.weatherLabel}`],
                     ['Esc / P', t.pausedTitle],
                   ].map(([k, desc]) => (

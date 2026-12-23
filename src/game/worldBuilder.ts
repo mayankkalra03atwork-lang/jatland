@@ -95,25 +95,25 @@ export function buildSouthDelhiWorld(
   scene.background = new THREE.Color(0x7ca7d9);
 
   // 2. Warm Golden Sunlight Key + Cool Azure Sky Hemisphere Fill
-  const hemiLight = new THREE.HemisphereLight(0x88b8ee, 0x52483c, 0.54);
+  const hemiLight = new THREE.HemisphereLight(0x90c4f8, 0x5c4f41, 0.58);
   hemiLight.position.set(0, 80, 0);
   scene.add(hemiLight);
 
-  const sunLight = new THREE.DirectionalLight(0xfff0d1, 2.65);
+  const sunLight = new THREE.DirectionalLight(0xfff2d6, 2.85);
   sunLight.position.set(-120, 105, -95);
   if (!isSoftwareGl) {
     sunLight.castShadow = true;
     sunLight.shadow.mapSize.set(1024, 1024);
-    const d = 56;
+    const d = 54;
     sunLight.shadow.camera.left = -d;
     sunLight.shadow.camera.right = d;
     sunLight.shadow.camera.top = d;
     sunLight.shadow.camera.bottom = -d;
     sunLight.shadow.camera.near = 14;
     sunLight.shadow.camera.far = 260;
-    sunLight.shadow.bias = -0.0005;
-    sunLight.shadow.normalBias = 0.03;
-    sunLight.shadow.radius = 1.5;
+    sunLight.shadow.bias = -0.0004;
+    sunLight.shadow.normalBias = 0.025;
+    sunLight.shadow.radius = 2.0;
   }
   scene.add(sunLight);
   scene.add(sunLight.target);
@@ -2382,15 +2382,15 @@ export function buildSouthDelhiWorld(
     sunLight.target.position.set(snapX, 0, snapZ);
     sunLight.target.updateMatrixWorld();
 
-    sunLight.intensity = (isRain ? 0.95 : 2.65) * Math.max(0.12, daylight);
+    sunLight.intensity = (isRain ? 1.05 : 2.85) * Math.max(0.14, daylight);
     sunLight.color.setRGB(
       nightFactor > 0.6 ? 0.55 : 1.0,
-      nightFactor > 0.6 ? 0.68 : 0.82 + 0.14 * daylight - 0.1 * duskBand,
-      nightFactor > 0.6 ? 0.92 : 0.62 + 0.24 * daylight - 0.14 * duskBand,
+      nightFactor > 0.6 ? 0.68 : 0.84 + 0.12 * daylight - 0.1 * duskBand,
+      nightFactor > 0.6 ? 0.92 : 0.64 + 0.22 * daylight - 0.14 * duskBand,
     );
 
-    hemiLight.intensity = isRain ? 0.48 : 0.24 + 0.3 * daylight;
-    hemiLight.color.setHex(nightFactor > 0.5 ? 0x263d69 : 0x88b8ee);
+    hemiLight.intensity = isRain ? 0.54 : 0.28 + 0.34 * daylight;
+    hemiLight.color.setHex(nightFactor > 0.5 ? 0x2a4578 : 0x90c4f8);
 
     _fogTarget.copy(nightSkyFog).lerp(daySkyFog, daylight).lerp(duskSkyFog, duskBand * 0.48);
     if (isRain) {
@@ -2404,19 +2404,20 @@ export function buildSouthDelhiWorld(
     }
     scene.background = _fogTarget;
 
-    scene.environmentIntensity = isRain ? 0.36 : 0.14 + 0.34 * daylight;
+    // Strong crisp sky/horizon environment reflections so metallic car paint & glass gleam!
+    scene.environmentIntensity = isRain ? 0.88 : 0.38 + 0.78 * daylight;
 
     lakeMat.color.copy(lakeNightColor).lerp(lakeDayColor, daylight);
 
-    // Wet road puddles ONLY during Monsoon Rain; grounded matte asphalt in daylight
+    // Wet road puddles ONLY during Monsoon Rain; subtle sunlit aggregate sheen in daylight
     if (isRain !== lastRainState) {
       lastRainState = isRain;
       roadMaterial.roughnessMap = isRain ? textures.asphaltPuddles : null;
       roadMaterial.needsUpdate = true;
     }
-    roadMaterial.roughness = isRain ? 0.18 : 0.84 + daylight * 0.06;
-    roadMaterial.metalness = isRain ? 0.4 : 0.02 + nightFactor * 0.05;
-    cobbleMaterial.roughness = isRain ? 0.25 : 0.84 + daylight * 0.06;
+    roadMaterial.roughness = isRain ? 0.14 : 0.76 + daylight * 0.06;
+    roadMaterial.metalness = isRain ? 0.48 : 0.06 + nightFactor * 0.08;
+    cobbleMaterial.roughness = isRain ? 0.22 : 0.8 + daylight * 0.06;
 
     // Daylight = crisp architectural walls & dark glass (zero yellow/orange glow)
     // Night = warm apartment windows, streetlamps, storefront accents & fairy lights turn on

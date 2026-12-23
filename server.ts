@@ -4,6 +4,7 @@ import path from 'path';
 import { fileURLToPath } from 'url';
 import { WebSocketServer, WebSocket } from 'ws';
 import {
+  COORD_LIMIT,
   ChatMessage,
   ClientToServerMessage,
   RemotePlayerState,
@@ -150,9 +151,9 @@ async function startServer() {
           id: playerId,
           name: sanitizePlayerName(msg.name),
           room: roomCode,
-          x: clampCoord(msg.x, -420, 420, 0),
-          y: clampCoord(msg.y, -2, 30, 0),
-          z: clampCoord(msg.z, -420, 420, 14),
+          x: clampCoord(msg.x, -COORD_LIMIT, COORD_LIMIT, 0),
+          y: clampCoord(msg.y, -2, 45, 0),
+          z: clampCoord(msg.z, -COORD_LIMIT, COORD_LIMIT, 14),
           heading: clampCoord(msg.heading, -100, 100, 0),
           speed: 0,
           steerAngle: 0,
@@ -200,9 +201,9 @@ async function startServer() {
       if (!player) return;
 
       if (msg.type === 'state') {
-        player.x = clampCoord(msg.x, -420, 420, player.x);
-        player.y = clampCoord(msg.y, -2, 30, player.y);
-        player.z = clampCoord(msg.z, -420, 420, player.z);
+        player.x = clampCoord(msg.x, -COORD_LIMIT, COORD_LIMIT, player.x);
+        player.y = clampCoord(msg.y, -2, 45, player.y);
+        player.z = clampCoord(msg.z, -COORD_LIMIT, COORD_LIMIT, player.z);
         player.heading = clampCoord(msg.heading, -100, 100, player.heading);
         player.speed = clampCoord(msg.speed, -60, 60, 0);
         player.steerAngle = clampCoord(msg.steerAngle, -1.2, 1.2, 0);

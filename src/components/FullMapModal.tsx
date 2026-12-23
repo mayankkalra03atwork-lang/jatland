@@ -2,7 +2,7 @@ import { useEffect, useRef } from 'react';
 import { Compass, Home, MapPin, Navigation, X } from 'lucide-react';
 import { HAWELI_SAFEHOUSE, KHET_BOUNDS } from '../game/farming';
 import { UI_STRINGS } from '../game/i18n';
-import { DistrictId, GameLanguage, Vec2 } from '../game/types';
+import { DistrictId, GameLanguage, RemotePeerHudInfo, Vec2 } from '../game/types';
 import {
   FLYOVERS,
   INTERACTIVE_SPOTS,
@@ -19,11 +19,13 @@ interface FullMapModalProps {
   gpsTarget: Vec2 | null;
   gpsPath: Vec2[];
   ownedTerritoryIds?: string[];
+  remotePeers?: RemotePeerHudInfo[];
   onSetWaypoint: (pt: Vec2 | null) => void;
   onFastTravel: (districtId: DistrictId) => void;
   onFastTravelLandmark: (spotId: string) => void;
   onEnterInterior: (id: InteriorId) => void;
   onGoToHaweli: () => void;
+  onTeleportToPeer?: (peerId: string) => void;
   onClose: () => void;
 }
 
@@ -33,11 +35,13 @@ export function FullMapModal({
   gpsTarget,
   gpsPath,
   ownedTerritoryIds = [],
+  remotePeers = [],
   onSetWaypoint,
   onFastTravel,
   onFastTravelLandmark,
   onEnterInterior,
   onGoToHaweli,
+  onTeleportToPeer,
   onClose,
 }: FullMapModalProps) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -264,6 +268,21 @@ export function FullMapModal({
     ctx.fillStyle = '#fde047';
     ctx.fillText('BANK HEIST', vx, vy - 9);
 
+    // Online Multiplayer Friend Markers
+    for (const peer of remotePeers) {
+      const [fx, fy] = toScreen(peer.x, peer.z);
+      ctx.fillStyle = '#22d3ee';
+      ctx.beginPath();
+      ctx.arc(fx, fy, 6.5, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = '#ffffff';
+      ctx.lineWidth = 2;
+      ctx.stroke();
+      ctx.font = '700 9px "Outfit", sans-serif';
+      ctx.fillStyle = '#a5f3fc';
+      ctx.fillText(peer.name, fx, fy - 10);
+    }
+
     // Player Marker
     const [px, py] = toScreen(playerPos.x, playerPos.z);
     ctx.fillStyle = '#ef4444';
@@ -273,7 +292,7 @@ export function FullMapModal({
     ctx.strokeStyle = '#ffffff';
     ctx.lineWidth = 2;
     ctx.stroke();
-  }, [playerPos, gpsTarget, gpsPath, ownedTerritoryIds, t]);
+  }, [playerPos, gpsTarget, gpsPath, ownedTerritoryIds, remotePeers, t]);
 
   const handleCanvasClick = (e: React.MouseEvent<HTMLCanvasElement>) => {
     const canvas = canvasRef.current;
@@ -344,6 +363,51 @@ export function FullMapModal({
             </div>
 
             <div className="space-y-2.5 max-h-[470px] overflow-y-auto pr-1">
+              {/* Online Friends Section */}
+              {remotePeers.length > 0 && (
+                <div className="p-3 rounded-xl bg-cyan-950/40 border border-cyan-400/40 space-y-2">
+                  <div className="text-xs font-bold uppercase tracking-wider text-cyan-300">
+                    Online Friends ({remotePeers.length})
+                  </div>
+                  <div className="space-y-1.5">
+                    {remotePeers.map((peer) => {
+                      const distM = Math.round(Math.hypot(peer.x - playerPos.x, peer.z - playerPos.z));
+                      return (
+                        <div
+                          key={peer.id}
+                          className="flex items-center justify-between gap-2 px-2 py-1.5 rounded-lg bg-stone-950/85 border border-white/10"
+                        >
+                          <div className="min-w-0">
+                            <div className="text-xs font-semibold text-white truncate">{peer.name}</div>
+                            <div className="text-[10px] text-cyan-300 font-hud">
+                              {distM}m{peer.inVehicle ? ' · Driving' : ''}
+                            </div>
+                          </div>
+                          <div className="flex gap-1 shrink-0">
+                            <button
+                              type="button"
+                              onClick={() => onSetWaypoint({ x: Math.round(peer.x), z: Math.round(peer.z) })}
+                              className="px-2 py-1 rounded bg-stone-800 hover:bg-stone-700 text-[10px] font-semibold text-stone-200 cursor-pointer"
+                            >
+                              GPS
+                            </button>
+                            {onTeleportToPeer && (
+                              <button
+                                type="button"
+                                onClick={() => onTeleportToPeer(peer.id)}
+                                className="px-2 py-1 rounded bg-cyan-500 hover:bg-cyan-400 text-[10px] font-bold text-stone-950 cursor-pointer"
+                              >
+                                Go
+                              </button>
+                            )}
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+
               {/* Jat Ki Haweli Safehouse & Khet Featured Card */}
               <div className="p-3 rounded-xl bg-amber-950/40 border border-amber-500/40 space-y-2">
                 <div className="flex items-center gap-2 text-sm font-semibold text-amber-300">

@@ -30,7 +30,13 @@ import {
 import { MISSIONS, createInitialMissionState, stepMissionState } from './missions';
 import { LANGUAGE_OPTIONS, UI_STRINGS } from './i18n';
 import {
+  COORD_LIMIT,
+  buildRoomInviteUrl,
   clampCoord,
+  generateRoomCode,
+  getRelayTopicPrefix,
+  isKnownStaticHost,
+  parseRoomFromSearch,
   sanitizeChatText,
   sanitizePlayerName,
   sanitizeRoomCode,
@@ -260,6 +266,19 @@ test('multiplayer protocol sanitization clamps coords and cleans user strings', 
   assert.equal(clampCoord(Number.NaN, -500, 500, 12), 12);
   assert.equal(sanitizeVehicleKind('suv_thar'), 'suv_thar');
   assert.equal(sanitizeVehicleKind('flying_ufo'), 'suv_thar');
+  assert.ok(COORD_LIMIT >= 740, 'Multiplayer coord limit must cover full 12-district Delhi NCR map');
+  const code = generateRoomCode();
+  assert.match(code, /^DL-[A-Z0-9]{4}$/);
+  assert.equal(parseRoomFromSearch('?room=dl_99&autostart=1'), 'DL_99');
+  assert.equal(parseRoomFromSearch('?foo=bar'), null);
+  assert.equal(
+    buildRoomInviteUrl('dl 42!', 'https://south-delhi.netlify.app/?autostart=1&foo=1'),
+    'https://south-delhi.netlify.app/?foo=1&room=DL42',
+  );
+  assert.equal(isKnownStaticHost('south-delhi.netlify.app'), true);
+  assert.equal(isKnownStaticHost('my-game.vercel.app'), true);
+  assert.equal(isKnownStaticHost('localhost'), false);
+  assert.equal(getRelayTopicPrefix('dl 42!'), 'southdelhi-ncr-mp-v2/DL42');
 });
 
 test('Jat Haweli Khet farming lifecycle: plant, water 2x speed, harvest, and tractor harvest', () => {

@@ -1,6 +1,6 @@
 import { useEffect, useRef } from 'react';
 import { HAWELI_SAFEHOUSE, KHET_BOUNDS } from '../game/farming';
-import { Vec2 } from '../game/types';
+import { RemotePeerHudInfo, Vec2 } from '../game/types';
 import { INTERACTIVE_SPOTS, OUTER_KHETS, YAMUNA_RIVER } from '../game/worldFeatures';
 import { BUILDINGS, ROADS } from '../game/worldLayout';
 
@@ -9,10 +9,18 @@ interface MinimapProps {
   playerHeading: number;
   gpsTarget: Vec2 | null;
   gpsPath: Vec2[];
+  remotePeers?: RemotePeerHudInfo[];
   compact?: boolean;
 }
 
-export function Minimap({ playerPos, playerHeading, gpsTarget, gpsPath, compact = false }: MinimapProps) {
+export function Minimap({
+  playerPos,
+  playerHeading,
+  gpsTarget,
+  gpsPath,
+  remotePeers = [],
+  compact = false,
+}: MinimapProps) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
 
   useEffect(() => {
@@ -134,6 +142,27 @@ export function Minimap({ playerPos, playerHeading, gpsTarget, gpsPath, compact 
       ctx.stroke();
     }
 
+    // Draw online multiplayer friends (cyan dots, clamped to radar edge when far)
+    for (const peer of remotePeers) {
+      const [fx, fy] = toMini(peer.x, peer.z);
+      const distPx = Math.hypot(fx, fy);
+      let mx = fx;
+      let my = fy;
+      const isEdge = distPx > half - 9;
+      if (isEdge) {
+        const ratio = (half - 9) / distPx;
+        mx *= ratio;
+        my *= ratio;
+      }
+      ctx.fillStyle = peer.inVehicle ? '#38bdf8' : '#22d3ee';
+      ctx.beginPath();
+      ctx.arc(mx, my, isEdge ? 4 : 5, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = '#ffffff';
+      ctx.lineWidth = 1.6;
+      ctx.stroke();
+    }
+
     // Draw Player arrow
     ctx.rotate(-playerHeading);
     ctx.fillStyle = '#f8fafc';
@@ -146,7 +175,7 @@ export function Minimap({ playerPos, playerHeading, gpsTarget, gpsPath, compact 
     ctx.fill();
 
     ctx.restore();
-  }, [playerPos, playerHeading, gpsTarget, gpsPath]);
+  }, [playerPos, playerHeading, gpsTarget, gpsPath, remotePeers]);
 
   return (
     <div className="relative rounded-xl overflow-hidden border border-white/15 bg-stone-950/90 shadow-lg w-fit">

@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
-import { Users, Wifi } from 'lucide-react';
+import { Check, RefreshCw, Share2, Users, Wifi } from 'lucide-react';
 import { LANGUAGE_OPTIONS, UI_STRINGS } from '../game/i18n';
-import { RoomSummary } from '../game/multiplayerProtocol';
+import { MultiplayerTransport, RoomSummary } from '../game/multiplayerProtocol';
 import { GameSettings } from '../game/types';
 
 interface MainMenuProps {
@@ -9,9 +9,13 @@ interface MainMenuProps {
   settings: GameSettings;
   mpConnected: boolean;
   mpPlayerCount: number;
+  mpTransport: MultiplayerTransport;
   onNewGame: () => void;
+  onStartShowcase: () => void;
   onContinue: () => void;
   onUpdateSettings: (partial: Partial<GameSettings>) => void;
+  onCreateNewRoom: () => void;
+  onGetInviteUrl: () => string;
 }
 
 export function MainMenu({
@@ -19,19 +23,63 @@ export function MainMenu({
   settings,
   mpConnected,
   mpPlayerCount,
+  mpTransport,
   onNewGame,
+  onStartShowcase,
   onContinue,
   onUpdateSettings,
+  onCreateNewRoom,
+  onGetInviteUrl,
 }: MainMenuProps) {
   const [subPanel, setSubPanel] = useState<'none' | 'settings' | 'credits'>('none');
   const [rooms, setRooms] = useState<RoomSummary[]>([]);
+  const [copied, setCopied] = useState(false);
+  const [showLinkBox, setShowLinkBox] = useState(false);
   const t = UI_STRINGS[settings.language];
 
+  const handleShareInvite = async () => {
+    const url = onGetInviteUrl();
+    if (navigator.share) {
+      try {
+        await navigator.share({
+          title: 'South Delhi: The Capital',
+          text: `Join my Delhi NCR multiplayer room (${settings.roomCode})!`,
+          url,
+        });
+        return;
+      } catch {
+        // Fall through to clipboard copy if user dismisses or share unavailable
+      }
+    }
+    let ok = false;
+    try {
+      await navigator.clipboard.writeText(url);
+      ok = true;
+    } catch {
+      try {
+        const ta = document.createElement('textarea');
+        ta.value = url;
+        ta.setAttribute('readonly', 'true');
+        ta.style.position = 'fixed';
+        ta.style.opacity = '0';
+        document.body.appendChild(ta);
+        ta.select();
+        ok = document.execCommand('copy');
+        document.body.removeChild(ta);
+      } catch {
+        ok = false;
+      }
+    }
+    if (ok) {
+      setCopied(true);
+      window.setTimeout(() => setCopied(false), 1800);
+    } else {
+      setShowLinkBox(true);
+    }
+  };
+
   useEffect(() => {
-    if (
-      typeof window !== 'undefined' &&
-      /\.netlify\.(app|live)$/i.test(window.location.hostname)
-    ) {
+    if (mpTransport !== 'ws') {
       return;
     }
     let active = true;
@@ -43,14 +91,14 @@ export function MainMenu({
         }
       })
       .catch(() => {
-        // Offline single-player fallback remains usable
+        // Offline / relay fallback remains usable
       });
     return () => {
       active = false;
     };
-  }, []);
+  }, [mpTransport, mpPlayerCount]);
 
-  const totalOnline = rooms.reduce((acc, r) => acc + r.playerCount, 0) || mpPlayerCount;
+  const activeRooms = rooms.filter((r) => r.playerCount > 0 && r.room !== settings.roomCode);
 
   return (
     <div className="fixed inset-0 z-30 flex flex-col justify-between overflow-y-auto pointer-events-none safe-hud-pad">
@@ -118,13 +166,23 @@ export function MainMenu({
               {/* Live Multiplayer Identity & Room Lobby */}
               <div className="p-2.5 sm:p-3.5 rounded-xl bg-stone-950/90 border border-white/12 space-y-2">
                 <div className="flex items-center justify-between text-[10px] sm:text-[11px] font-hud tracking-wider">
-                  <span className="flex items-center gap-1.5 text-emerald-400 font-bold">
+                  <span
+                    className={`flex items-center gap-1.5 font-bold ${
+                      mpConnected
+                        ? mpTransport === 'relay'
+                          ? 'text-sky-400'
+                          : 'text-emerald-400'
+                        : 'text-stone-400'
+                    }`}
+                  >
                     <Wifi className="w-3 h-3" />
-                    {mpConnected ? `${t.onlineLabel} · ${settings.roomCode}` : 'SOLO / OFFLINE READY'}
+                    {mpConnected
+                      ? `${mpTransport === 'relay' ? 'CLOUD LIVE' : t.onlineLabel} · ${settings.roomCode}`
+                      : 'CONNECTING...'}
                   </span>
-                  <span className="flex items-center gap-1 text-stone-300">
+                  <span className="flex items-center gap-1 text-amber-300 font-bold" title="Players in this room">
                     <Users className="w-3 h-3 text-amber-400" />
-                    {totalOnline}
+                    {mpPlayerCount}
                   </span>
                 </div>
 
@@ -158,6 +216,53 @@ export function MainMenu({
                     />
                   </div>
                 </div>
+
+                <div className="grid grid-cols-2 gap-2 pt-0.5">
+                  <button
+                    type="button"
+                    data-testid="new-room-btn"
+                    onClick={onCreateNewRoom}
+                    className="flex items-center justify-center gap-1.5 py-1.5 px-2 rounded-lg bg-stone-900 hover:bg-stone-800 border border-white/12 text-[11px] font-semibold text-stone-200 cursor-pointer"
+                  >
+                    <RefreshCw className="w-3 h-3 text-amber-400" />
+                    <span>New Room</span>
+                  </button>
+                  <button
+                    type="button"
+                    data-testid="share-invite-btn"
+                    onClick={() => void handleShareInvite()}
+                    className="flex items-center justify-center gap-1.5 py-1.5 px-2 rounded-lg bg-sky-500/20 hover:bg-sky-500/30 border border-sky-400/40 text-[11px] font-semibold text-sky-200 cursor-pointer"
+                  >
+                    {copied ? <Check className="w-3 h-3 text-emerald-400" /> : <Share2 className="w-3 h-3 text-sky-300" />}
+                    <span>{copied ? 'Link Copied!' : 'Invite Friend'}</span>
+                  </button>
+                </div>
+
+                {showLinkBox && (
+                  <input
+                    type="text"
+                    readOnly
+                    value={onGetInviteUrl()}
+                    onFocus={(e) => e.currentTarget.select()}
+                    className="w-full px-2 py-1 rounded bg-stone-900 border border-sky-400/40 text-[10px] font-mono text-sky-200"
+                  />
+                )}
+
+                {activeRooms.length > 0 && (
+                  <div className="flex flex-wrap items-center gap-1 pt-0.5">
+                    <span className="text-[9px] uppercase text-stone-500 mr-1">Active:</span>
+                    {activeRooms.slice(0, 3).map((r) => (
+                      <button
+                        key={r.room}
+                        type="button"
+                        onClick={() => onUpdateSettings({ roomCode: r.room })}
+                        className="px-1.5 py-0.5 rounded bg-stone-900 hover:bg-stone-800 border border-white/10 text-[10px] font-hud text-emerald-300 cursor-pointer"
+                      >
+                        {r.room} ({r.playerCount})
+                      </button>
+                    ))}
+                  </div>
+                )}
               </div>
 
               <nav className="flex flex-col gap-2" aria-label="Main Menu">
@@ -168,6 +273,15 @@ export function MainMenu({
                   className="w-full py-2.5 sm:py-3 px-5 rounded-xl bg-amber-500 hover:bg-amber-400 text-stone-950 font-display font-bold text-sm sm:text-base tracking-wide text-left transition-colors shadow-lg cursor-pointer"
                 >
                   {t.playOnline}
+                </button>
+
+                <button
+                  type="button"
+                  data-testid="showcase-demo-btn"
+                  onClick={onStartShowcase}
+                  className="w-full py-2 px-5 rounded-xl bg-sky-500/20 hover:bg-sky-500/30 text-sky-200 font-display font-bold text-xs sm:text-sm tracking-wide text-left border border-sky-400/40 transition-colors cursor-pointer"
+                >
+                  Showcase Demo Mode · Live Tour
                 </button>
 
                 <button

@@ -49,6 +49,8 @@ const INITIAL_HUD: HudSnapshot = {
   mpRoom: DEFAULT_SETTINGS.roomCode,
   mpPlayerCount: 1,
   mpLatencyMs: null,
+  mpTransport: 'offline',
+  remotePeers: [],
   activeWeapon: 'fists',
   unlockedWeapons: ['fists'],
   ammoInMag: 0,
@@ -70,6 +72,10 @@ const INITIAL_HUD: HudSnapshot = {
   radioStation: 'off',
   hitMarkerActive: false,
   floatingPopups: [],
+  cinematicCamera: false,
+  showcaseMode: false,
+  showcaseStep: 0,
+  lastCompletedMission: null,
 };
 
 export default function App() {
@@ -214,14 +220,24 @@ export default function App() {
           settings={settings}
           mpConnected={hud.mpConnected}
           mpPlayerCount={hud.mpPlayerCount}
+          mpTransport={hud.mpTransport}
           onNewGame={() => {
             engineRef.current?.startNewGame();
+            setHasSaveGame(loadSaveGame() !== null);
+          }}
+          onStartShowcase={() => {
+            engineRef.current?.startShowcaseMode();
             setHasSaveGame(loadSaveGame() !== null);
           }}
           onContinue={() => {
             engineRef.current?.continueSavedGame();
           }}
           onUpdateSettings={handleUpdateSettings}
+          onCreateNewRoom={() => {
+            engineRef.current?.createNewRoomCode();
+            if (engineRef.current) setSettings(engineRef.current.getSettings());
+          }}
+          onGetInviteUrl={() => engineRef.current?.getInviteUrl() ?? window.location.href}
         />
       )}
 
@@ -244,6 +260,16 @@ export default function App() {
           onSelectWeapon={(w) => engineRef.current?.selectWeapon(w)}
           onAttack={() => engineRef.current?.performWeaponAttack()}
           onSendChat={(text) => engineRef.current?.sendChatMessage(text)}
+          onGetInviteUrl={() => engineRef.current?.getInviteUrl() ?? window.location.href}
+          onTeleportToPeer={(peerId) => engineRef.current?.teleportToPeer(peerId)}
+          onJoinRoom={(code) => {
+            engineRef.current?.joinRoom(code);
+            if (engineRef.current) setSettings(engineRef.current.getSettings());
+          }}
+          onCreateNewRoom={() => {
+            engineRef.current?.createNewRoomCode();
+            if (engineRef.current) setSettings(engineRef.current.getSettings());
+          }}
           onPause={() => engineRef.current?.setScreenMode('paused')}
           onResume={() => engineRef.current?.setScreenMode('playing')}
           onSaveGame={() => {
@@ -285,6 +311,10 @@ export default function App() {
           onTouchVehicleToggle={() => engineRef.current?.triggerTouchVehicleToggle()}
           onTouchReload={() => engineRef.current?.triggerTouchReload()}
           onCycleCamera={() => engineRef.current?.cycleCameraZoom()}
+          onToggleCinematic={() => engineRef.current?.toggleCinematicCamera()}
+          onShowcaseStep={(step) => engineRef.current?.setShowcaseStep(step)}
+          onExitShowcase={() => engineRef.current?.stopShowcaseMode()}
+          onDismissMissionComplete={() => engineRef.current?.dismissMissionComplete()}
         />
       )}
 
@@ -331,11 +361,13 @@ export default function App() {
           gpsTarget={hud.gpsTarget}
           gpsPath={hud.gpsPath}
           ownedTerritoryIds={hud.ownedTerritoryIds}
+          remotePeers={hud.remotePeers}
           onSetWaypoint={(pt) => engineRef.current?.setCustomWaypoint(pt)}
           onFastTravel={(districtId) => engineRef.current?.fastTravelToDistrict(districtId)}
           onFastTravelLandmark={(spotId) => engineRef.current?.fastTravelToLandmark(spotId)}
           onEnterInterior={(id) => engineRef.current?.enterInterior(id)}
           onGoToHaweli={() => engineRef.current?.goToHaweliAndKhet()}
+          onTeleportToPeer={(peerId) => engineRef.current?.teleportToPeer(peerId)}
           onClose={() => engineRef.current?.setScreenMode('playing')}
         />
       )}

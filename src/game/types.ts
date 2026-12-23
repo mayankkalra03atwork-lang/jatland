@@ -250,6 +250,16 @@ export interface SaveData {
   savedAt: number;
 }
 
+export interface RemotePeerHudInfo {
+  id: string;
+  name: string;
+  x: number;
+  z: number;
+  heading: number;
+  inVehicle: boolean;
+  districtId: string;
+}
+
 export interface HudSnapshot {
   screen: GameScreenMode;
   health: number;
@@ -290,6 +300,8 @@ export interface HudSnapshot {
   mpRoom: string;
   mpPlayerCount: number;
   mpLatencyMs: number | null;
+  mpTransport: 'ws' | 'relay' | 'offline';
+  remotePeers: RemotePeerHudInfo[];
   // Gangstar-tier combat, nitro, syndicate empire & radio
   activeWeapon: WeaponId;
   unlockedWeapons: WeaponId[];
@@ -312,4 +324,14 @@ export interface HudSnapshot {
   radioStation: RadioStationId;
   hitMarkerActive: boolean;
   floatingPopups: Array<{ id: number; text: string; color: 'amber' | 'emerald' | 'red' | 'sky' }>;
+  // Showcase demo mode, optional cinematic camera & mission completion card
+  cinematicCamera?: boolean;
+  showcaseMode?: boolean;
+  showcaseStep?: number;
+  lastCompletedMission?: {
+    id: number;
+    title: string;
+    rewardMoney: number;
+    nextTitle: string | null;
+  } | null;
 }
