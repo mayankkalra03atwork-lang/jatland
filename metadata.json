@@ -1,0 +1,6 @@
+{
+  "name": "South Delhi: The Capital",
+  "description": "An interactive 3D browser-based open-world driving and exploration game set across five connected districts of South Delhi.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
